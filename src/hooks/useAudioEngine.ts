@@ -231,9 +231,20 @@ export function useAudioEngine(options: EngineOptions = {}) {
     ): Promise<string> => {
       const ctx = getCtx();
 
-      // ✅ NUEVO: Decodificamos temporalmente solo para obtener la duración
-      const tempBuffer = await ctx.decodeAudioData(arrayBuffer.slice(0));
-      const duration = tempBuffer.duration;
+      // ✅ Obtener duración sin decodificar (consume 0 de RAM)
+      const blob = new Blob([arrayBuffer], { type: "audio/mpeg" });
+      const url = URL.createObjectURL(blob);
+      const duration = await new Promise<number>((resolve) => {
+        const audio = new Audio(url);
+        audio.addEventListener('loadedmetadata', () => {
+          URL.revokeObjectURL(url);
+          resolve(audio.duration);
+        });
+        audio.addEventListener('error', () => {
+          URL.revokeObjectURL(url);
+          resolve(0);
+        });
+      });
 
       const gain = ctx.createGain();
       gain.gain.value = 0.8;
@@ -282,7 +293,7 @@ export function useAudioEngine(options: EngineOptions = {}) {
       const file = new File([arrayBuffer], name, { type: "audio/mpeg" });
 
       internalsRef.current.set(id, {
-        buffer: null, // ✅ No guardamos el audio decodificado
+        buffer: null,
         rawArrayBuffer: sourcePath ? null : arrayBuffer, // ✅ Si viene de disco, no lo guardamos en RAM
         sourcePath, // ✅ Añade esto para que playTrack sepa de dónde leer
         reversedBuffer: null,
@@ -418,14 +429,14 @@ export function useAudioEngine(options: EngineOptions = {}) {
 
   const playTrack = useCallback(
     async (id: string) => {
-      const requestId = ++playRequestIdRef.current; // ✅ Generamos un token único
+      const requestId = ++playRequestIdRef.current;
       
       const ctx = getCtx();
       const internal = internalsRef.current.get(id);
       if (!internal) return;
 
       if (!internal.buffer) {
-        setLoadingTrackId(id); // ✅ Mostrar spinner
+        setLoadingTrackId(id);
         try {
           if (!internal.rawArrayBuffer && internal.sourcePath && window.mozzie) {
             const res = await window.mozzie.readFile(internal.sourcePath);
@@ -434,16 +445,19 @@ export function useAudioEngine(options: EngineOptions = {}) {
 
           if (!internal.rawArrayBuffer) throw new Error("No hay archivo disponible");
 
-          // Decodificamos
           const tempBuffer = await ctx.decodeAudioData(internal.rawArrayBuffer.slice(0)); 
           
-          // ✅ Si mientras cargaba el usuario hizo swipe, abortamos esto
+          // ✅ SOLO abortamos si es una petición vieja. NO tocamos setLoadingTrackId aquí.
           if (playRequestIdRef.current !== requestId) {
-            setLoadingTrackId(null);
             return; 
           }
           
           internal.buffer = tempBuffer;
+          
+          // ✅ Liberamos el ArrayBuffer original si tenemos la ruta del disco
+          if (internal.sourcePath) {
+            internal.rawArrayBuffer = null;
+          }
         } catch (err) {
           console.error("Error re-decodificando audio:", err);
           if (playRequestIdRef.current === requestId) setLoadingTrackId(null);
@@ -451,10 +465,9 @@ export function useAudioEngine(options: EngineOptions = {}) {
         }
       }
 
-      // ✅ Si llegados a este punto el token sigue siendo válido, reproducimos
       if (playRequestIdRef.current !== requestId) return;
 
-      setLoadingTrackId(null); // Quitar spinner
+      setLoadingTrackId(null); 
       purgeOldBuffers(id);
 
       if (internal.source) {
@@ -477,6 +490,9 @@ export function useAudioEngine(options: EngineOptions = {}) {
       internal.currentRate = internal.direction * Math.abs(internal.baseRate);
 
       const startPlayback = () => {
+        // ✅ Si el usuario ya cambió de canción mientras se decodificaba, abortamos
+        if (playRequestIdRef.current !== requestId) return; 
+
         const source = startSourceAt(internal, ctx, internal.positionAtLastUpdate, internal.direction === -1);
         if (!source) return;
         attachOnended(source, internal, id, ctx);
@@ -484,7 +500,11 @@ export function useAudioEngine(options: EngineOptions = {}) {
       };
 
       if (ctx.state === "suspended") {
-        ctx.resume().then(startPlayback).catch(console.warn);
+        ctx.resume().then(startPlayback).catch((err) => {
+          console.warn("AudioContext resume failed:", err);
+          // ✅ Si falla la reanudación, quitamos el spinner y avisamos
+          if (playRequestIdRef.current === requestId) setLoadingTrackId(null);
+        });
       } else {
         startPlayback();
       }

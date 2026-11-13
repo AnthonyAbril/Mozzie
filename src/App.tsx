@@ -320,13 +320,19 @@ function App() {
       const mode = s.playMode as "single" | "continuous" | "loop";
 
       if (mode === "loop") {
-        setTimeout(() => playTrackRef.current?.(id), 0);
+        setTimeout(() => {
+          // ✅ Solo reproducir si seguimos en la misma canción
+          if (stateRef.current?.selectedTrackId === id) {
+            playTrackRef.current?.(id);
+          }
+        }, 0);
         return;
       }
 
       if (mode === "continuous") {
-        // Usar el contexto o la lista actual de canciones
-        const list = s.playbackContext.length > 0 ? s.playbackContext : s.tracks.map((t) => t.id);
+        const validIds = new Set(s.tracks.map((t: any) => t.id));
+        const list = (s.playbackContext.length > 0 ? s.playbackContext : s.tracks.map((t: any) => t.id))
+          .filter((tid: string) => validIds.has(tid));
 
         const idx = list.indexOf(id);
         if (idx < 0 || list.length === 0) return;
@@ -336,16 +342,18 @@ function App() {
 
         setSelectedTrackId(nextTrackId);
 
-        if (s.singlePlayback) {
-          s.tracks.forEach((t) => {
-            if (t.id !== nextTrackId && t.isPlaying) {
-              pauseTrackRef.current?.(t.id);
-            }
-          });
-        }
+        // ✅ FORZAR LA PAUSA DE CUALQUIER PISTA QUE SE HAYA QUEDADO COLGADA
+        s.tracks.forEach((t: any) => {
+          if (t.id !== nextTrackId && t.isPlaying) {
+            pauseTrackRef.current?.(t.id);
+          }
+        });
         
         setTimeout(() => {
-          playTrackRef.current?.(nextTrackId);
+          // ✅ Comprobación final: ¿El usuario sigue en la canción que debería sonar?
+          if (stateRef.current?.selectedTrackId === nextTrackId) {
+            playTrackRef.current?.(nextTrackId);
+          }
         }, 0);
         return;
       }
@@ -1158,9 +1166,9 @@ function App() {
 
   const handleSwipe = useCallback(
     (direction: "left" | "right") => {
-      // ✅ NUEVO: Ignorar swipe mientras el programa está cargando
-      if (stateRef.current?.isLoading) return;
+      // ✅ ELIMINAMOS el bloqueo de carga: El swipe es prioritario y fluido.
       if (!selectedTrackId || tracks.length === 0) return;
+
       const context =
         playbackContext.length > 0 ? playbackContext : tracks.map((t) => t.id);
       const idx = context.indexOf(selectedTrackId);
@@ -1172,18 +1180,23 @@ function App() {
           : (idx + 1) % context.length;
       const newTrackId = context[newIdx];
 
-      setSelectedTrackId(newTrackId);
-      if (globalTheme.singlePlayback && selectedTrack?.isPlaying) {
-        pauseTrack(selectedTrackId);
-        playTrack(newTrackId);
+      // ✅ Pausar incondicionalmente las demás si singlePlayback está activo
+      if (globalTheme.singlePlayback) {
+        tracks.forEach((t) => {
+          if (t.id !== newTrackId) {
+            pauseTrack(t.id);
+          }
+        });
       }
+
+      setSelectedTrackId(newTrackId);
+      playTrack(newTrackId);
     },
     [
       tracks,
       selectedTrackId,
       playbackContext,
       globalTheme.singlePlayback,
-      selectedTrack,
       pauseTrack,
       playTrack,
     ],
@@ -1313,29 +1326,51 @@ function App() {
 
   const handleSelectTrack = useCallback(
     (id: string) => {
+      if (loadingTrackId === id || id === selectedTrackId) return;
+
       setPlaybackContext(displayedTracks.map((t) => t.id));
-      const s = stateRef.current;
-      if (
-        s.singlePlayback &&
-        s.selectedTrack?.isPlaying &&
-        id !== s.selectedTrackId
-      ) {
-        s.tracks.forEach((t: Track) => {
-          if (t.id !== id && t.isPlaying) pauseTrack(t.id);
+      
+      // ✅ PAUSAR INCONDICIONALMENTE las demás si singlePlayback está activo
+      if (globalTheme.singlePlayback) {
+        tracks.forEach((t) => {
+          if (t.id !== id) {
+            pauseTrack(t.id);
+          }
         });
-        playTrack(id);
       }
+      
+      playTrack(id);
       setSelectedTrackId(id);
     },
-    [displayedTracks, pauseTrack, playTrack],
+    [
+      displayedTracks,
+      tracks,
+      globalTheme.singlePlayback,
+      pauseTrack,
+      playTrack,
+      loadingTrackId,
+      selectedTrackId,
+    ],
   );
 
   const handleToggleTrack = useCallback(
     (id: string) => {
+      // ✅ NUEVO: Si esta pista ya está cargando, ignoramos el clic
+      if (loadingTrackId === id) return;
+
       setSelectedTrackId(id);
+      const s = stateRef.current;
+      
+      const isCurrentlyPlaying = s.tracks.find((t: Track) => t.id === id)?.isPlaying;
+      if (s.singlePlayback && !isCurrentlyPlaying) {
+        s.tracks.forEach((t: Track) => {
+          if (t.id !== id && t.isPlaying) pauseTrack(t.id);
+        });
+      }
+      
       toggleTrack(id);
     },
-    [toggleTrack],
+    [toggleTrack, pauseTrack, loadingTrackId],
   );
 
   const handleReorder = useCallback(
