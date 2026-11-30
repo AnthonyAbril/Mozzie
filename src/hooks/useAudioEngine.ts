@@ -501,9 +501,8 @@ export function useAudioEngine(options: EngineOptions = {}) {
 
       if (ctx.state === "suspended") {
         ctx.resume().then(startPlayback).catch((err) => {
-          console.warn("AudioContext resume failed:", err);
-          // ✅ Si falla la reanudación, quitamos el spinner y avisamos
-          if (playRequestIdRef.current === requestId) setLoadingTrackId(null);
+          console.warn("AudioContext resume failed, forcing start:", err);
+          startPlayback(); // ✅ Forzamos arranque aunque falle el resume
         });
       } else {
         startPlayback();

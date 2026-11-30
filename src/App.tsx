@@ -285,6 +285,8 @@ function App() {
   const pauseTrackRef = useRef<((id: string) => void) | null>(null);
   const coverProcessedRef = useRef(new Set<string>());
   const paletteProcessedRef = useRef(new Set<string>());
+  const onTrackEndRef = useRef<any>(null);
+  const autoNextRetryRef = useRef(0); // ✅ NUEVO: Contador de reintentos
 
   const {
     tracks,
@@ -313,19 +315,20 @@ function App() {
     getAnalyserVolume,
     setTrackAvailableCovers,
     loadingTrackId 
-    } = useAudioEngine({
+      } = useAudioEngine({
     onTrackEnd: (id) => {
       const s = stateRef.current;
       if (!s) return;
       const mode = s.playMode as "single" | "continuous" | "loop";
 
+      if (mode === "single") {
+        autoNextRetryRef.current = 0; // Resetear reintentos si el usuario lo cambia a single
+        return;
+      }
+
       if (mode === "loop") {
-        setTimeout(() => {
-          // ✅ Solo reproducir si seguimos en la misma canción
-          if (stateRef.current?.selectedTrackId === id) {
-            playTrackRef.current?.(id);
-          }
-        }, 0);
+        autoNextRetryRef.current = 0;
+        setTimeout(() => playTrackRef.current?.(id), 0);
         return;
       }
 
@@ -342,19 +345,41 @@ function App() {
 
         setSelectedTrackId(nextTrackId);
 
-        // ✅ FORZAR LA PAUSA DE CUALQUIER PISTA QUE SE HAYA QUEDADO COLGADA
+        // ✅ Pausa incondicional de las demás
         s.tracks.forEach((t: any) => {
           if (t.id !== nextTrackId && t.isPlaying) {
             pauseTrackRef.current?.(t.id);
           }
         });
         
-        setTimeout(() => {
-          // ✅ Comprobación final: ¿El usuario sigue en la canción que debería sonar?
-          if (stateRef.current?.selectedTrackId === nextTrackId) {
-            playTrackRef.current?.(nextTrackId);
-          }
-        }, 0);
+        const attemptPlay = () => {
+          if (stateRef.current?.selectedTrackId !== nextTrackId) return;
+
+          playTrackRef.current?.(nextTrackId);
+
+          // ✅ Si al cabo de 500ms la siguiente pista no está sonando o cargando, reintentamos
+          setTimeout(() => {
+            const currentState = stateRef.current;
+            const targetTrack = currentState.tracks.find((t: any) => t.id === nextTrackId);
+            
+            // Si sigue existiendo y NO está ni sonando ni cargando (se quedó pillada)
+            if (
+              targetTrack &&
+              !targetTrack.isPlaying &&
+              loadingTrackId !== nextTrackId &&
+              stateRef.current?.selectedTrackId === nextTrackId &&
+              autoNextRetryRef.current < 3
+            ) {
+              console.warn(`[Autosiguiente] Pista ${nextTrackId} no arrancó. Reintento ${autoNextRetryRef.current + 1}/3`);
+              autoNextRetryRef.current++;
+              attemptPlay(); // Volver a intentar
+            } else {
+              autoNextRetryRef.current = 0; // Éxito, resetear contador
+            }
+          }, 500);
+        };
+
+        setTimeout(attemptPlay, 0);
         return;
       }
     },
