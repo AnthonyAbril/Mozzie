@@ -3,6 +3,7 @@ const LIBRARY_KEY = "mozzie:library";
 export interface LibraryEntry {
   path: string;
   name: string;
+  coverUrl?: string | null; // ✅ Añadido para guardar la carátula elegida
 }
 
 export function loadLibrary(): LibraryEntry[] {

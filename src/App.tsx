@@ -647,7 +647,7 @@ function App() {
               name,
               entry.path,
               res.data,
-              null,
+              entry.coverUrl || null, // ✅ Pasamos la carátula guardada
               entry.path,
               hash,
             );
@@ -1464,6 +1464,36 @@ function App() {
     }
   };
 
+  // ✅ NUEVO: Generar Playlists automáticas por Artista
+  const autoPlaylists = useMemo<Playlist[]>(() => {
+    const artistMap = new Map<string, string[]>();
+    
+    tracks.forEach((t) => {
+      if (!t.sourcePath) return;
+      
+      // Extraer artista del nombre: "Daft Punk - One More Time.mp3" -> "Daft Punk"
+      const parts = t.name.split(" - ");
+      const artist = parts.length > 1 ? parts[0].trim() : "Artista Desconocido";
+      
+      if (!artistMap.has(artist)) artistMap.set(artist, []);
+      artistMap.get(artist)!.push(t.sourcePath);
+    });
+
+    return Array.from(artistMap.entries())
+      .map(([artist, paths], i) => ({
+        id: `auto-artist-${i}`,
+        name: artist,
+        description: `Álbum automático de ${artist}`,
+        coverUrl: tracks.find((t) => t.sourcePath === paths[0])?.coverUrl || null,
+        trackPaths: paths,
+        createdAt: Date.now(),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [tracks]);
+
+  // ✅ Combínalas con las manuales
+  const allPlaylists = useMemo(() => [...autoPlaylists, ...playlists], [autoPlaylists, playlists]);
+
   return (
     <>
       <div className="titlebar-drag" />
@@ -1715,7 +1745,7 @@ function App() {
                   }}
                 />
                 <Canvas
-                  camera={{ position: [0, 14, 18], fov: 45 }}
+                  camera={{ position: [0, 9, 12], fov: 45 }} // ✅ Cámara más cerca
                   gl={{ alpha: true }}
                   style={{ position: "relative", zIndex: 1 }}
                 >
@@ -1920,12 +1950,15 @@ function App() {
           ) : (
             <section id="playlist-view">
               <PlaylistGrid
-                playlists={playlists}
+                playlists={allPlaylists} // ✅ Usa la lista combinada
                 selectedId={selectedPlaylistId}
                 isLoading={isLoadingPlaylist}
                 onSelect={setSelectedPlaylistId}
                 onCreateFromCurrent={handleSaveAsPlaylist}
                 onDelete={(id) => {
+                  // ✅ Si es una playlist automática, no se puede borrar
+                  if (id.startsWith("auto-artist-")) return; 
+                  
                   setPlaylists((prev) => prev.filter((p) => p.id !== id));
                   if (selectedPlaylistId === id) setSelectedPlaylistId(null);
                 }}

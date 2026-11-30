@@ -68,16 +68,18 @@ export function PlaylistGrid({
                   {pl.trackPaths.length} pistas
                 </div>
               </div>
-              <button
-                className="playlist-delete"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onDelete(pl.id);
-                }}
-                title="Eliminar playlist"
-              >
-                ✕
-              </button>
+              {!pl.id.startsWith("auto-artist-") && (
+                <button
+                  className="playlist-delete"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDelete(pl.id);
+                  }}
+                  title="Eliminar playlist"
+                >
+                  ✕
+                </button>
+              )}
             </div>
           ))}
         </div>

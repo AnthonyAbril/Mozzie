@@ -49,7 +49,7 @@ const SWIPE_THRESHOLD_PX = 100;
 const SLIDE_OUT_DISTANCE = 14;
 const SLIDE_DAMPING = 0.18;
 
-const DEFAULT_CAM_POS = new THREE.Vector3(0, 14, 18);
+const DEFAULT_CAM_POS = new THREE.Vector3(0, 9, 12); // ✅ Ajustado
 const DEFAULT_TARGET = new THREE.Vector3(0, 0, 0);
 const RESET_DURATION_MS = 400;
 const MIDDLE_DOUBLE_CLICK_MS = 350;
